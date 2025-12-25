@@ -1,22 +1,25 @@
 # ブラウザ自動化実装詳細
 
 ## 目次
+
 1. [概要](#概要)
 2. [アーキテクチャ](#アーキテクチャ)
 3. [BrowserManager](#browsermanager)
 4. [LoginManager](#loginmanager)
-5. [PageNavigator & ElementHandler](#pagenavigator--elementhandler)
+5. [PageNavigator &amp; ElementHandler](#pagenavigator--elementhandler)
 6. [CrashDetector](#crashdetector)
-7. [使用例](#使用例)
+7. [使用例](#使用例)   
 
 ---
 
 ## 概要
 
 ### 目的
+
 Playwrightを使用して、Webブラウザの完全な自動制御を実現します。
 
 ### 主要機能
+
 1. ✅ **URL自動判別**: doors1失敗時doors2に自動フォールバック
 2. ✅ **自動ログイン**: フォーム要素を自動検出して認証
 3. ✅ **セッション管理**: Cookie/LocalStorageの保存・復元
@@ -24,6 +27,7 @@ Playwrightを使用して、Webブラウザの完全な自動制御を実現し�
 5. ✅ **自動復旧**: 最大3回の自動リトライ
 
 ### 技術スタック
+
 - **Playwright**: 1.57.0
 - **ブラウザ**: Chromium
 - **言語**: Python 3.14 + asyncio
@@ -75,6 +79,7 @@ Playwrightを使用して、Webブラウザの完全な自動制御を実現し�
 **ファイル**: `src/automation/browser_manager.py` (429行)
 
 ### 責務
+
 1. Playwrightブラウザのライフサイクル管理
 2. アカウント別のBrowserContext管理
 3. セッション状態の保存・復元
@@ -83,18 +88,19 @@ Playwrightを使用して、Webブラウザの完全な自動制御を実現し�
 ### 主要メソッド
 
 #### 1. initialize()
+
 ```python
 async def initialize(self):
     """
     ブラウザを初期化
-    
+  
     Process:
     1. Playwrightを起動
     2. Chromiumブラウザを起動
     3. 自動化検知回避の設定
     """
     self.playwright = await async_playwright().start()
-    
+  
     self.browser = await self.playwright.chromium.launch(
         headless=self.headless,
         args=[
@@ -106,21 +112,22 @@ async def initialize(self):
 ```
 
 #### 2. new_context()
+
 ```python
 async def new_context(self, context_id: str, user_data_dir: str = None):
     """
     アカウント別のBrowserContextを作成
-    
+  
     Context = 独立したブラウザセッション:
     - Cookie分離
     - LocalStorage分離
     - Session分離
     → 各アカウントに1つのContextを割り当て
-    
+  
     Args:
         context_id: アカウントID
         user_data_dir: セッション保存ディレクトリ
-    
+  
     Returns:
         BrowserContext: ブラウザコンテキスト
     """
@@ -129,37 +136,38 @@ async def new_context(self, context_id: str, user_data_dir: str = None):
         'locale': 'ja-JP',
         'timezone_id': 'Asia/Tokyo',
     }
-    
+  
     # セッション復元
     if user_data_dir:
         storage_path = Path(user_data_dir) / f'{context_id}_state.json'
         if storage_path.exists():
             context_options['storage_state'] = str(storage_path)
-    
+  
     context = await self.browser.new_context(**context_options)
-    
+  
     # 自動化検知回避
     await context.add_init_script("""
         Object.defineProperty(navigator, 'webdriver', {
             get: () => undefined
         });
     """)
-    
+  
     return context
 ```
 
 #### 3. save_context_state()
+
 ```python
 async def save_context_state(self, context_id: str, storage_path: str):
     """
     セッション状態を保存
-    
+  
     保存内容:
     - Cookies
     - LocalStorage
     - SessionStorage
     - IndexedDB
-    
+  
     利点:
     - 次回ログイン高速化
     - サーバー負荷軽減
@@ -170,29 +178,30 @@ async def save_context_state(self, context_id: str, storage_path: str):
 ```
 
 ### BrowserPool
+
 ```python
 class BrowserPool:
     """
     複数ブラウザインスタンスの管理
-    
+  
     用途:
     - 並列処理の効率化
     - リソースの再利用
-    
+  
     Max: 5ブラウザ
     """
-    
+  
     def __init__(self, max_browsers: int = 5):
         self.max_browsers = max_browsers
         self.available: asyncio.Queue = asyncio.Queue()
         self.in_use: set = set()
-    
+  
     async def acquire(self) -> BrowserManager:
         """ブラウザを取得"""
         browser_mgr = await self.available.get()
         self.in_use.add(browser_mgr)
         return browser_mgr
-    
+  
     async def release(self, browser_mgr: BrowserManager):
         """ブラウザを返却"""
         self.in_use.remove(browser_mgr)
@@ -206,6 +215,7 @@ class BrowserPool:
 **ファイル**: `src/automation/login_manager.py` (453行)
 
 ### 責務
+
 1. URL自動判別（doors1 → doors2フォールバック）
 2. ログインフォーム要素の自動検出
 3. 認証情報の入力
@@ -243,11 +253,11 @@ Return: None
 async def _detect_available_url(self, page: Page) -> Optional[str]:
     """
     利用可能なURLを自動検出
-    
+  
     Check順:
     1. doors1.shinchakun.info
     2. doors2.shinchakun.info
-    
+  
     Verification:
     - HTTP 200 OK
     - input[type="text"] 存在
@@ -257,18 +267,18 @@ async def _detect_available_url(self, page: Page) -> Optional[str]:
     for url in self.login_urls:
         try:
             response = await page.goto(url, timeout=10000)
-            
+          
             if response and response.status == 200:
                 is_login_page = await self._verify_login_page(page)
-                
+              
                 if is_login_page:
                     logger.info(f"Available URL found: {url}")
                     return url
-                    
+                  
         except TimeoutError:
             logger.debug(f"Timeout: {url}")
             continue
-    
+  
     return None
 ```
 
@@ -306,7 +316,7 @@ SUCCESS / FAILURE
 async def _find_username_field(self, page: Page) -> Optional[str]:
     """
     ユーザー名入力欄を検出
-    
+  
     Try順（優先度順）:
     1. input[name="username"]
     2. input[name="user"]
@@ -323,11 +333,11 @@ async def _find_username_field(self, page: Page) -> Optional[str]:
         'input[id*="user"]',
         'input[type="text"]',
     ]
-    
+  
     for selector in selectors:
         if await page.query_selector(selector):
             return selector
-    
+  
     return None
 ```
 
@@ -337,29 +347,29 @@ async def _find_username_field(self, page: Page) -> Optional[str]:
 async def _verify_login_success(self, page: Page) -> bool:
     """
     ログイン成功を確認
-    
+  
     Check方法:
     1. URLが変わった（loginページから移動）
     2. ダッシュボード要素が存在
     3. エラーメッセージが無い
     """
     current_url = page.url
-    
+  
     # URLチェック
     if 'login' not in current_url.lower():
         return True
-    
+  
     # ダッシュボード要素チェック
     success_indicators = [
         'text=ダッシュボード',
         'text=ホーム',
         '[class*="dashboard"]',
     ]
-    
+  
     for indicator in success_indicators:
         if await page.query_selector(indicator):
             return True
-    
+  
     # エラーメッセージが無ければ成功
     error_element = await page.query_selector('[class*="error"]')
     return error_element is None
@@ -386,7 +396,7 @@ async def wait_for_element(
 ) -> bool:
     """
     要素が表示されるまで待機
-    
+  
     State options:
     - 'attached': DOMに存在
     - 'visible': 表示されている
@@ -411,7 +421,7 @@ async def wait_for_condition(
 ) -> bool:
     """
     カスタム条件が満たされるまで待機
-    
+  
     使用例:
         await navigator.wait_for_condition(
             lambda: page.title() == "Dashboard",
@@ -420,14 +430,14 @@ async def wait_for_condition(
     """
     timeout_seconds = (timeout or self.default_timeout) / 1000
     elapsed = 0
-    
+  
     while elapsed < timeout_seconds:
         if await condition():
             return True
-        
+      
         await asyncio.sleep(interval)
         elapsed += interval
-    
+  
     return False
 ```
 
@@ -459,7 +469,7 @@ async def fill(self, selector: str, text: str) -> bool:
 async def type_text(self, selector: str, text: str, delay: int = 100) -> bool:
     """
     テキストをタイプ（人間らしい入力）
-    
+  
     Args:
         delay: 文字間の遅延（ミリ秒）
     """
@@ -488,6 +498,7 @@ async def get_text(self, selector: str) -> Optional[str]:
 **ファイル**: `src/automation/crash_detector.py` (279行)
 
 ### 責務
+
 1. アプリケーションクラッシュの検知
 2. 赤い×マークの検知
 3. ブランクページの検知
@@ -505,7 +516,7 @@ class CrashDetector:
         'text=アプリケーションが停止しました',
         'text=予期しないエラー',
     ]
-    
+  
     # 赤い×マークパターン
     RED_X_INDICATORS = [
         '[class*="error-icon"]',
@@ -542,7 +553,7 @@ NO CRASH
 class AppRecovery:
     """
     クラッシュからの自動復旧
-    
+  
     Process:
     1. 既存コンテキストを閉じる
     2. 2秒待機
@@ -550,7 +561,7 @@ class AppRecovery:
     4. 再ログイン
     5. 失敗時はリトライ（最大3回）
     """
-    
+  
     async def recover_from_crash(
         self,
         account_id: str,
@@ -560,29 +571,29 @@ class AppRecovery:
         for attempt in range(1, self.max_retry + 1):
             try:
                 logger.info(f"Recovery attempt {attempt}/{self.max_retry}")
-                
+              
                 # コンテキストクリア
                 await self.browser_manager.close_context(account_id)
                 await asyncio.sleep(2)
-                
+              
                 # 新しいページ作成
                 page = await self.browser_manager.new_page(account_id)
-                
+              
                 # 再ログイン
                 success, _ = await self.login_manager.login(
                     page, username, password
                 )
-                
+              
                 if success:
                     logger.info(f"Recovery successful")
                     return True
-                    
+                  
             except Exception as e:
                 logger.error(f"Recovery attempt {attempt} failed: {e}")
-            
+          
             if attempt < self.max_retry:
                 await asyncio.sleep(5)
-        
+      
         return False
 ```
 
@@ -598,21 +609,21 @@ from src.automation import BrowserManager, LoginManager
 
 async def basic_login():
     """基本的なログイン"""
-    
+  
     async with BrowserManager(headless=False) as browser:
         # ページ作成
         page = await browser.new_page(context_id="account_123")
-        
+      
         # ログインマネージャー作成
         login_mgr = LoginManager(browser)
-        
+      
         # ログイン実行（URL自動判別）
         success, login_url = await login_mgr.login(
             page=page,
             username="szo22_25794",
             password="s89ynkXR52"
         )
-        
+      
         if success:
             print(f"✅ Login successful!")
             print(f"Used URL: {login_url}")
@@ -627,32 +638,32 @@ asyncio.run(basic_login())
 ```python
 async def session_save_restore():
     """セッション保存と復元"""
-    
+  
     async with BrowserManager() as browser:
         account_id = "account_123"
         session_path = f"accounts_data/{account_id}_session.json"
-        
+      
         # === 初回ログイン ===
         page = await browser.new_page(context_id=account_id)
-        
+      
         login_mgr = LoginManager(browser)
         success, _ = await login_mgr.login(page, "user", "pass")
-        
+      
         if success:
             # セッション保存
             await browser.save_context_state(account_id, session_path)
             print("✅ Session saved")
-        
+      
         # コンテキストクリア
         await browser.close_context(account_id)
-        
+      
         # === 次回（セッション復元） ===
         # user_data_dirを指定すると自動的にセッション復元
         page = await browser.new_page(
             context_id=account_id,
             user_data_dir="accounts_data"
         )
-        
+      
         # ログイン不要でアクセス可能
         await page.goto("https://shinchakun.net/dashboard")
         print("✅ Session restored, no login needed")
@@ -663,31 +674,31 @@ async def session_save_restore():
 ```python
 async def crash_recovery_example():
     """クラッシュ検知と自動復旧"""
-    
+  
     from src.automation import CrashDetector, AppRecovery
-    
+  
     async with BrowserManager() as browser:
         page = await browser.new_page(context_id="account_123")
-        
+      
         # ログイン
         login_mgr = LoginManager(browser)
         await login_mgr.login(page, "user", "pass")
-        
+      
         # クラッシュ検知器を作成
         detector = CrashDetector(page)
-        
+      
         # 処理ループ
         while True:
             try:
                 # クラッシュチェック
                 if await detector.detect_crash():
                     print("⚠️  Crash detected!")
-                    
+                  
                     # スクリーンショット保存
                     await detector.take_crash_screenshot(
                         "logs/crash_screenshot.png"
                     )
-                    
+                  
                     # 自動復旧
                     recovery = AppRecovery(browser, login_mgr)
                     if await recovery.recover_from_crash(
@@ -698,10 +709,10 @@ async def crash_recovery_example():
                     else:
                         print("❌ Recovery failed")
                         break
-                
+              
                 # 通常処理
                 await asyncio.sleep(5)
-                
+              
             except KeyboardInterrupt:
                 break
 ```
@@ -711,28 +722,28 @@ async def crash_recovery_example():
 ```python
 async def element_interaction():
     """要素操作の例"""
-    
+  
     from src.automation import PageNavigator, ElementHandler
-    
+  
     async with BrowserManager() as browser:
         page = await browser.new_page()
         await page.goto("https://example.com")
-        
+      
         # Navigator & Handler作成
         navigator = PageNavigator(page)
         handler = ElementHandler(page)
-        
+      
         # 要素を待機
         if await navigator.wait_for_element("button.submit"):
             print("✅ Button found")
-            
+          
             # テキスト取得
             text = await handler.get_text("button.submit")
             print(f"Button text: {text}")
-            
+          
             # クリック
             await handler.click("button.submit")
-            
+          
             # ナビゲーション待機
             await navigator.wait_for_url("*/success")
             print("✅ Navigation complete")
@@ -787,6 +798,7 @@ await page.click("button.submit")
 ## パフォーマンス最適化
 
 ### 1. セッション再利用
+
 ```python
 # Bad: 毎回フルログイン
 for account in accounts:
@@ -802,6 +814,7 @@ for account in accounts:
 ```
 
 ### 2. 並列処理
+
 ```python
 # Bad: 順次処理
 for account in accounts:
@@ -813,6 +826,7 @@ await asyncio.gather(*tasks)
 ```
 
 ### 3. リソース再利用
+
 ```python
 # BrowserPoolを使用
 pool = BrowserPool(max_browsers=5)
@@ -866,6 +880,7 @@ playwright install --force chromium
 ## まとめ
 
 ### 実装完了項目
+
 - ✅ BrowserManager (429行)
 - ✅ LoginManager (453行)
 - ✅ PageNavigator (411行)
@@ -873,15 +888,16 @@ playwright install --force chromium
 - ✅ CrashDetector (279行)
 
 ### 主要機能
+
 - ✅ URL自動判別
 - ✅ セッション保存・復元
 - ✅ クラッシュ検知・復旧
 - ✅ 自動化検知回避
 
 ### パフォーマンス
+
 - ✅ セッション再利用
 - ✅ BrowserPool
 - ✅ 並列処理対応
 
 **ブラウザ自動化基盤は本番環境対応完了！**
-
