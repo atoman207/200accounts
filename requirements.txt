@@ -1,0 +1,42 @@
+# Web Automation Framework
+playwright>=1.40.0
+
+# Web Framework for Admin UI
+flask==3.0.0
+flask-cors==4.0.0
+flask-sqlalchemy==3.1.1
+flask-migrate==4.0.5
+
+# Database
+sqlalchemy>=2.0.35  # Updated for Python 3.14 compatibility
+
+# Task Scheduling
+apscheduler==3.10.4
+
+# Logging and Monitoring
+python-json-logger==2.0.7
+colorlog==6.8.0
+
+# Configuration Management
+python-dotenv==1.0.0
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+
+# Error Handling and Notifications
+requests==2.31.0
+python-telegram-bot==20.7  # Optional: for notifications
+
+# Utilities
+pytz==2023.3
+python-dateutil==2.8.2
+cryptography==41.0.7  # For password encryption
+
+# Development Tools
+pytest==7.4.3
+pytest-asyncio==0.21.1
+black==23.11.0
+flake8==6.1.0
+
+# Chrome Extension Communication (for error notifications)
+websockets==12.0
+
