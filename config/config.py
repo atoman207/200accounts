@@ -16,9 +16,17 @@ class Settings(BaseSettings):
     PROJECT_ROOT: Path = Path(__file__).parent.parent
     DEBUG: bool = Field(default=False, env="DEBUG")
     
-    # データベース設定
+    # データベース設定 (Supabase)
+    SUPABASE_URL: str = Field(
+        default="https://rouefzymiarftzhedplq.supabase.co",
+        env="SUPABASE_URL"
+    )
+    SUPABASE_KEY: str = Field(
+        default="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJvdWVmenltaWFyZnR6aGVkcGxxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjY2NjM4ODUsImV4cCI6MjA4MjIzOTg4NX0.GD5WiMymP-EtkmmnpkS7FrZg3KyfeFgX0KHaftBoYyI",
+        env="SUPABASE_KEY"
+    )
     DATABASE_URL: str = Field(
-        default="sqlite:///database/accounts.db",
+        default="postgresql://postgres:Legendary123%21%40%23qwe@db.rouefzymiarftzhedplq.supabase.co:5432/postgres",
         env="DATABASE_URL"
     )
     DB_POOL_SIZE: int = Field(default=10, env="DB_POOL_SIZE")
@@ -26,13 +34,9 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = Field(default=30, env="DB_POOL_TIMEOUT")
     
     # 暗号化設定
-    ENCRYPTION_KEY: str = Field(
-        default="your-secret-encryption-key-change-in-production",
+    ENCRYPTION_KEY: Optional[str] = Field(
+        default=None,
         env="ENCRYPTION_KEY"
-    )
-    ENCRYPTION_SALT: str = Field(
-        default="a_fixed_salt_for_derivation",
-        env="ENCRYPTION_SALT"
     )
     
     # Web管理画面設定
@@ -99,5 +103,7 @@ settings = Settings()
 # ディレクトリの自動作成
 settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
 settings.PATCH_DIR.mkdir(parents=True, exist_ok=True)
-Path(settings.DATABASE_URL.replace("sqlite:///", "")).parent.mkdir(parents=True, exist_ok=True)
+# Only create database directory for SQLite (not for PostgreSQL/Supabase)
+if settings.DATABASE_URL.startswith("sqlite:///"):
+    Path(settings.DATABASE_URL.replace("sqlite:///", "")).parent.mkdir(parents=True, exist_ok=True)
 

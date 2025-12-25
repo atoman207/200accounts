@@ -1,10 +1,8 @@
 """
-リポジトリパターン実装
+Repository Package
 
-このパッケージはデータベース操作をカプセル化し、
-ビジネスロジックとデータアクセスを分離します。
+データアクセス層のリポジトリパターン実装
 """
-
 from src.database.repositories.base import BaseRepository
 from src.database.repositories.account import AccountRepository
 from src.database.repositories.log import AccountLogRepository

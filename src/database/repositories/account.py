@@ -1,16 +1,15 @@
 """
-アカウントリポジトリ
+Account Repository
 
-アカウント関連のデータベース操作を提供します。
+アカウント専用のリポジトリ
 """
-
-from typing import List, Optional
+from typing import Optional, List
 from datetime import datetime
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, or_
-
+from sqlalchemy import and_
 from src.database.models import Account, AccountStatus
 from src.database.repositories.base import BaseRepository
+from src.database.encryption import encrypt_password, decrypt_password
 from src.core.logger import logger
 
 
@@ -18,12 +17,7 @@ class AccountRepository(BaseRepository[Account]):
     """
     アカウントリポジトリ
     
-    アカウントに関する全てのデータベース操作を提供します。
-    
-    使用例:
-        with db.get_session() as session:
-            repo = AccountRepository(session)
-            account = repo.get_by_username("szo22_25794")
+    アカウント専用の高レベル操作を提供
     """
     
     def __init__(self, session: Session):
@@ -38,18 +32,39 @@ class AccountRepository(BaseRepository[Account]):
             username: ユーザー名
         
         Returns:
-            Optional[Account]: アカウント（存在しない場合None）
+            Optional[Account]: アカウント（存在しない場合はNone）
         """
         try:
-            account = self.session.query(Account).filter_by(username=username).first()
-            if account:
-                logger.debug(f"Found account: {username}")
-            else:
-                logger.debug(f"Account not found: {username}")
-            return account
+            return self.session.query(Account).filter_by(username=username).first()
         except Exception as e:
             logger.error(f"Error getting account by username {username}: {e}")
             raise
+    
+    def get_idle_accounts(self, limit: Optional[int] = None) -> List[Account]:
+        """
+        処理可能なIDLEアカウントを取得
+        
+        条件:
+        - is_active = True
+        - status = 'IDLE'
+        
+        Args:
+            limit: 取得件数制限
+        
+        Returns:
+            List[Account]: IDLEアカウントリスト
+        """
+        query = self.session.query(Account).filter(
+            and_(
+                Account.status == AccountStatus.IDLE,
+                Account.is_active == True
+            )
+        )
+        
+        if limit:
+            query = query.limit(limit)
+        
+        return query.all()
     
     def get_active_accounts(self, limit: Optional[int] = None) -> List[Account]:
         """
@@ -59,89 +74,60 @@ class AccountRepository(BaseRepository[Account]):
             limit: 取得件数制限
         
         Returns:
-            List[Account]: 有効なアカウントリスト
+            List[Account]: 有効アカウントリスト
         """
-        try:
-            query = self.session.query(Account).filter_by(is_active=True)
-            
-            if limit:
-                query = query.limit(limit)
-            
-            accounts = query.all()
-            logger.debug(f"Found {len(accounts)} active accounts")
-            return accounts
-        except Exception as e:
-            logger.error(f"Error getting active accounts: {e}")
-            raise
+        query = self.session.query(Account).filter_by(is_active=True)
+        
+        if limit:
+            query = query.limit(limit)
+        
+        return query.all()
     
-    def get_by_status(self, status: str, is_active: bool = True) -> List[Account]:
+    def create_account(
+        self,
+        username: str,
+        password: str,
+        store_name: str,
+        login_url: Optional[str] = None,
+        is_active: bool = True
+    ) -> Account:
         """
-        ステータスでアカウントを取得
+        アカウントを作成（パスワード自動暗号化）
         
         Args:
-            status: ステータス（IDLE, PROCESSING, ERROR等）
-            is_active: 有効なアカウントのみ取得
+            username: ユーザー名
+            password: 平文パスワード
+            store_name: 店舗名
+            login_url: ログインURL
+            is_active: 有効フラグ
         
         Returns:
-            List[Account]: アカウントリスト
+            Account: 作成されたアカウント
         """
-        try:
-            filters = {'status': status}
-            if is_active:
-                filters['is_active'] = True
-            
-            accounts = self.session.query(Account).filter_by(**filters).all()
-            logger.debug(f"Found {len(accounts)} accounts with status {status}")
-            return accounts
-        except Exception as e:
-            logger.error(f"Error getting accounts by status {status}: {e}")
-            raise
+        encrypted_password = encrypt_password(password)
+        
+        return self.create(
+            username=username,
+            password_encrypted=encrypted_password,
+            store_name=store_name,
+            login_url=login_url,
+            is_active=is_active,
+            status=AccountStatus.IDLE
+        )
     
-    def get_idle_accounts(self, limit: Optional[int] = None) -> List[Account]:
+    def update_login_info(
+        self,
+        account_id: str,
+        session_token: str,
+        login_url: Optional[str] = None
+    ) -> bool:
         """
-        IDLEステータスのアカウントを取得
+        ログイン成功時の情報更新
         
-        Args:
-            limit: 取得件数制限
-        
-        Returns:
-            List[Account]: IDLEアカウントリスト
-        """
-        return self.get_by_status(AccountStatus.IDLE)[:limit] if limit else self.get_by_status(AccountStatus.IDLE)
-    
-    def get_error_accounts(self) -> List[Account]:
-        """
-        エラー状態のアカウントを取得
-        
-        Returns:
-            List[Account]: エラーアカウントリスト
-        """
-        return self.get_by_status(AccountStatus.ERROR)
-    
-    def update_status(self, account_id: str, status: str) -> bool:
-        """
-        アカウントステータスを更新
-        
-        Args:
-            account_id: アカウントID
-            status: 新しいステータス
-        
-        Returns:
-            bool: 更新成功時True
-        """
-        try:
-            account = self.update(account_id, status=status, updated_at=datetime.utcnow())
-            if account:
-                logger.info(f"Updated account status: {account.username} -> {status}")
-                return True
-            return False
-        except Exception as e:
-            logger.error(f"Error updating account status {account_id}: {e}")
-            raise
-    
-    def update_login_info(self, account_id: str, session_token: str, login_url: str = None) -> bool:
-        """
-        ログイン情報を更新
+        自動的に:
+        - ステータスをIDLEに
+        - エラーカウントをリセット
+        - 最終ログイン時刻を記録
         
         Args:
             account_id: アカウントID
@@ -151,27 +137,37 @@ class AccountRepository(BaseRepository[Account]):
         Returns:
             bool: 更新成功時True
         """
-        try:
-            update_data = {
-                'session_token': session_token,
-                'last_login_at': datetime.utcnow(),
-                'status': AccountStatus.IDLE,
-                'error_count': 0,
-                'last_error': None,
-                'updated_at': datetime.utcnow()
-            }
-            
-            if login_url:
-                update_data['login_url'] = login_url
-            
-            account = self.update(account_id, **update_data)
-            if account:
-                logger.info(f"Updated login info for account: {account.username}")
-                return True
-            return False
-        except Exception as e:
-            logger.error(f"Error updating login info {account_id}: {e}")
-            raise
+        update_data = {
+            'session_token': session_token,
+            'last_login_at': datetime.utcnow(),
+            'status': AccountStatus.IDLE,
+            'error_count': 0,
+            'last_error': None,
+            'updated_at': datetime.utcnow()
+        }
+        
+        if login_url:
+            update_data['login_url'] = login_url
+        
+        account = self.update(account_id, **update_data)
+        return account is not None
+    
+    def update_last_success(self, account_id: str) -> bool:
+        """
+        最終成功時刻を更新
+        
+        Args:
+            account_id: アカウントID
+        
+        Returns:
+            bool: 更新成功時True
+        """
+        account = self.update(
+            account_id,
+            last_success_at=datetime.utcnow(),
+            updated_at=datetime.utcnow()
+        )
+        return account is not None
     
     def increment_error_count(self, account_id: str, error_message: str = None) -> bool:
         """
@@ -184,17 +180,12 @@ class AccountRepository(BaseRepository[Account]):
         Returns:
             bool: 更新成功時True
         """
-        try:
-            account = self.get_by_id(account_id)
-            if account:
-                account.increment_error_count(error_message)
-                self.session.flush()
-                logger.warning(f"Incremented error count for {account.username}: {account.error_count}")
-                return True
-            return False
-        except Exception as e:
-            logger.error(f"Error incrementing error count {account_id}: {e}")
-            raise
+        account = self.get_by_id(account_id)
+        if account:
+            account.increment_error_count(error_message)
+            self.session.flush()
+            return True
+        return False
     
     def reset_error_count(self, account_id: str) -> bool:
         """
@@ -204,105 +195,45 @@ class AccountRepository(BaseRepository[Account]):
             account_id: アカウントID
         
         Returns:
-            bool: リセット成功時True
+            bool: 更新成功時True
         """
-        try:
-            account = self.get_by_id(account_id)
-            if account:
-                account.reset_error_count()
-                self.session.flush()
-                logger.info(f"Reset error count for {account.username}")
-                return True
-            return False
-        except Exception as e:
-            logger.error(f"Error resetting error count {account_id}: {e}")
-            raise
+        account = self.get_by_id(account_id)
+        if account:
+            account.reset_error_count()
+            self.session.flush()
+            return True
+        return False
     
-    def update_last_success(self, account_id: str) -> bool:
+    def get_password(self, account_id: str) -> Optional[str]:
         """
-        最終成功時刻を更新
+        パスワードを取得（復号化）
         
         Args:
             account_id: アカウントID
         
         Returns:
-            bool: 更新成功時True
+            Optional[str]: 平文パスワード（存在しない場合はNone）
         """
-        try:
-            account = self.update(
-                account_id,
-                last_success_at=datetime.utcnow(),
-                error_count=0,
-                last_error=None,
-                status=AccountStatus.IDLE,
-                updated_at=datetime.utcnow()
-            )
-            if account:
-                logger.info(f"Updated last success for {account.username}")
-                return True
-            return False
-        except Exception as e:
-            logger.error(f"Error updating last success {account_id}: {e}")
-            raise
+        account = self.get_by_id(account_id)
+        if account:
+            try:
+                return decrypt_password(account.password_encrypted)
+            except Exception as e:
+                logger.error(f"Failed to decrypt password for account {account_id}: {e}")
+                return None
+        return None
     
-    def search(self, query: str, is_active: bool = None) -> List[Account]:
+    def update_status(self, account_id: str, status: AccountStatus) -> bool:
         """
-        アカウントを検索
+        ステータスを更新
         
         Args:
-            query: 検索クエリ（ユーザー名または店舗名）
-            is_active: 有効フラグでフィルタリング
-        
-        Returns:
-            List[Account]: 検索結果
-        """
-        try:
-            filters = or_(
-                Account.username.contains(query),
-                Account.store_name.contains(query)
-            )
-            
-            if is_active is not None:
-                filters = and_(filters, Account.is_active == is_active)
-            
-            accounts = self.session.query(Account).filter(filters).all()
-            logger.debug(f"Search '{query}' found {len(accounts)} accounts")
-            return accounts
-        except Exception as e:
-            logger.error(f"Error searching accounts: {e}")
-            raise
-    
-    def get_manual_operation_accounts(self) -> List[Account]:
-        """
-        手動操作中のアカウントを取得
-        
-        Returns:
-            List[Account]: 手動操作中のアカウントリスト
-        """
-        return self.get_by_status(AccountStatus.MANUAL_OPERATION)
-    
-    def bulk_update_status(self, account_ids: List[str], status: str) -> int:
-        """
-        複数アカウントのステータスを一括更新
-        
-        Args:
-            account_ids: アカウントIDリスト
+            account_id: アカウントID
             status: 新しいステータス
         
         Returns:
-            int: 更新件数
+            bool: 更新成功時True
         """
-        try:
-            count = self.session.query(Account).filter(
-                Account.id.in_(account_ids)
-            ).update(
-                {'status': status, 'updated_at': datetime.utcnow()},
-                synchronize_session=False
-            )
-            self.session.flush()
-            logger.info(f"Bulk updated {count} accounts to status {status}")
-            return count
-        except Exception as e:
-            logger.error(f"Error bulk updating account status: {e}")
-            raise
+        account = self.update(account_id, status=status.value)
+        return account is not None
 

@@ -9,6 +9,7 @@ flask-migrate==4.0.5
 
 # Database
 sqlalchemy>=2.0.35  # Updated for Python 3.14 compatibility
+psycopg2-binary>=2.9.9  # PostgreSQL adapter for Supabase
 
 # Task Scheduling
 apscheduler==3.10.4

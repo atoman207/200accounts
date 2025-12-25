@@ -1,13 +1,11 @@
 """
-ベースリポジトリ
+Base Repository
 
-全リポジトリの基底クラスで、共通のCRUD操作を提供します。
+全リポジトリの基底クラス
 """
-
-from typing import TypeVar, Generic, List, Optional, Dict, Any
+from typing import Generic, TypeVar, Optional, List, Dict, Any
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
-
 from src.core.logger import logger
 
 T = TypeVar('T')
@@ -17,12 +15,7 @@ class BaseRepository(Generic[T]):
     """
     ベースリポジトリクラス
     
-    全リポジトリの基底となり、基本的なCRUD操作を提供します。
-    
-    使用例:
-        class AccountRepository(BaseRepository[Account]):
-            def __init__(self, session: Session):
-                super().__init__(session, Account)
+    全リポジトリの基底となり、基本的なCRUD操作を提供
     """
     
     def __init__(self, session: Session, model_class: type):
@@ -44,7 +37,7 @@ class BaseRepository(Generic[T]):
             id: レコードID
         
         Returns:
-            Optional[T]: レコード（存在しない場合None）
+            Optional[T]: レコード（存在しない場合はNone）
         """
         try:
             return self.session.query(self.model_class).filter_by(id=id).first()
@@ -65,37 +58,11 @@ class BaseRepository(Generic[T]):
         """
         try:
             query = self.session.query(self.model_class)
-            
-            if offset:
-                query = query.offset(offset)
-            
             if limit:
-                query = query.limit(limit)
-            
+                query = query.limit(limit).offset(offset)
             return query.all()
         except SQLAlchemyError as e:
             logger.error(f"Error getting all {self.model_class.__name__}: {e}")
-            raise
-    
-    def count(self, filters: Optional[Dict[str, Any]] = None) -> int:
-        """
-        レコード数をカウント
-        
-        Args:
-            filters: フィルター条件
-        
-        Returns:
-            int: レコード数
-        """
-        try:
-            query = self.session.query(self.model_class)
-            
-            if filters:
-                query = query.filter_by(**filters)
-            
-            return query.count()
-        except SQLAlchemyError as e:
-            logger.error(f"Error counting {self.model_class.__name__}: {e}")
             raise
     
     def create(self, **kwargs) -> T:
@@ -111,7 +78,7 @@ class BaseRepository(Generic[T]):
         try:
             instance = self.model_class(**kwargs)
             self.session.add(instance)
-            self.session.flush()  # IDを取得するためフラッシュ
+            self.session.flush()  # IDを即座に取得
             logger.debug(f"Created {self.model_class.__name__}: {instance.id}")
             return instance
         except SQLAlchemyError as e:
@@ -127,7 +94,7 @@ class BaseRepository(Generic[T]):
             **kwargs: 更新する属性
         
         Returns:
-            Optional[T]: 更新されたレコード（存在しない場合None）
+            Optional[T]: 更新されたレコード（存在しない場合はNone）
         """
         try:
             instance = self.get_by_id(id)
@@ -172,55 +139,16 @@ class BaseRepository(Generic[T]):
             logger.error(f"Error deleting {self.model_class.__name__} {id}: {e}")
             raise
     
-    def bulk_create(self, items: List[Dict[str, Any]]) -> List[T]:
+    def count(self) -> int:
         """
-        複数レコードを一括作成
-        
-        Args:
-            items: レコードのリスト
+        レコード数を取得
         
         Returns:
-            List[T]: 作成されたレコードリスト
+            int: レコード数
         """
         try:
-            instances = [self.model_class(**item) for item in items]
-            self.session.bulk_save_objects(instances, return_defaults=True)
-            self.session.flush()
-            logger.debug(f"Bulk created {len(instances)} {self.model_class.__name__}")
-            return instances
+            return self.session.query(self.model_class).count()
         except SQLAlchemyError as e:
-            logger.error(f"Error bulk creating {self.model_class.__name__}: {e}")
-            raise
-    
-    def filter_by(self, **filters) -> List[T]:
-        """
-        条件でフィルタリング
-        
-        Args:
-            **filters: フィルター条件
-        
-        Returns:
-            List[T]: フィルタリングされたレコードリスト
-        """
-        try:
-            return self.session.query(self.model_class).filter_by(**filters).all()
-        except SQLAlchemyError as e:
-            logger.error(f"Error filtering {self.model_class.__name__}: {e}")
-            raise
-    
-    def exists(self, **filters) -> bool:
-        """
-        レコードの存在確認
-        
-        Args:
-            **filters: フィルター条件
-        
-        Returns:
-            bool: 存在する場合True
-        """
-        try:
-            return self.session.query(self.model_class).filter_by(**filters).first() is not None
-        except SQLAlchemyError as e:
-            logger.error(f"Error checking existence {self.model_class.__name__}: {e}")
+            logger.error(f"Error counting {self.model_class.__name__}: {e}")
             raise
 

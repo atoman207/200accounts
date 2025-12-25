@@ -1,254 +1,228 @@
 """
-データベース初期化スクリプト
+Database Initialization Script
 
-このモジュールはデータベースの初期化と初期データの投入を行います。
+Supabaseデータベースの初期化とデフォルトデータ投入
 """
+import sys
+from pathlib import Path
+from src.database.connection import db, init_database, check_database_health
+from src.database.models import SystemConfig, Account
+from src.database.repositories.account import AccountRepository
+from src.database.repositories.base import BaseRepository
+from src.core.logger import logger, setup_logger
 
-from src.database.connection import db
-from src.database.models import Account, SystemConfig
-from src.database.encryption import encrypt_password
-from src.core.logger import logger
+# ロガー設定
+logger = setup_logger("init_db")
+
+
+def insert_default_configs():
+    """デフォルトシステム設定を投入"""
+    logger.info("Inserting default system configurations...")
+    
+    default_configs = [
+        {
+            'key': 'schedule_update_enabled',
+            'value': True,
+            'description': 'スケジュール自動更新の有効/無効',
+            'is_system': True
+        },
+        {
+            'key': 'wait_reception_enabled',
+            'value': True,
+            'description': '待機接客自動設定の有効/無効',
+            'is_system': True
+        },
+        {
+            'key': 'max_concurrent_accounts',
+            'value': 10,
+            'description': '最大並列処理数',
+            'is_system': True
+        },
+        {
+            'key': 'session_check_interval',
+            'value': 5,
+            'description': 'セッション監視間隔（秒）',
+            'is_system': True
+        },
+        {
+            'key': 'manual_operation_window',
+            'value': 30,
+            'description': '手動操作検知ウィンドウ（秒）',
+            'is_system': True
+        },
+        {
+            'key': 'max_retry_count',
+            'value': 3,
+            'description': '最大リトライ回数',
+            'is_system': True
+        },
+    ]
+    
+    with db.get_session() as session:
+        config_repo = BaseRepository(session, SystemConfig)
+        
+        inserted = 0
+        skipped = 0
+        
+        for config_data in default_configs:
+            # 既存チェック
+            existing = session.query(SystemConfig).filter_by(
+                key=config_data['key']
+            ).first()
+            
+            if existing:
+                logger.debug(f"Config '{config_data['key']}' already exists, skipping")
+                skipped += 1
+            else:
+                config_repo.create(**config_data)
+                logger.debug(f"Inserted config: {config_data['key']}")
+                inserted += 1
+        
+        logger.info(f"✅ Configs inserted: {inserted}, skipped: {skipped}")
+
+
+def create_test_account():
+    """テストアカウントを作成（開発用）"""
+    logger.info("Creating test account...")
+    
+    with db.get_session() as session:
+        account_repo = AccountRepository(session)
+        
+        # 既存チェック
+        existing = account_repo.get_by_username("test_account")
+        
+        if existing:
+            logger.info("Test account already exists, skipping")
+            return existing
+        
+        account = account_repo.create_account(
+            username="test_account",
+            password="test_password_123",
+            store_name="テスト店舗",
+            is_active=True
+        )
+        
+        logger.info(f"✅ Test account created: {account.username} (ID: {account.id})")
+        return account
 
 
 def initialize_database():
     """
     データベースを初期化
     
-    - 全テーブルを作成
-    - 初期データを投入
+    Process:
+    1. 接続テスト
+    2. テーブル存在確認
+    3. デフォルトデータ投入
     """
-    logger.info("Starting database initialization...")
+    logger.info("=" * 60)
+    logger.info("DATABASE INITIALIZATION")
+    logger.info("=" * 60)
     
     try:
-        # テーブル作成
-        db.create_all_tables()
-        logger.info("All tables created successfully")
+        # 1. 接続テスト
+        logger.info("Step 1: Testing database connection...")
+        if not db.test_connection():
+            logger.error("❌ Database connection failed!")
+            return False
+        logger.info("✅ Connection successful")
         
-        # 初期データ投入
-        insert_default_data()
-        logger.info("Default data inserted successfully")
+        # 2. テーブル確認
+        logger.info("\nStep 2: Checking database tables...")
+        init_database()
         
-        logger.info("Database initialization completed successfully")
+        # 3. デフォルトデータ投入
+        logger.info("\nStep 3: Inserting default data...")
+        insert_default_configs()
+        
+        logger.info("\n" + "=" * 60)
+        logger.info("✅ DATABASE INITIALIZATION COMPLETE")
+        logger.info("=" * 60)
+        
         return True
         
     except Exception as e:
-        logger.error(f"Database initialization failed: {e}")
-        raise
-
-
-def insert_default_data():
-    """
-    初期データを投入
-    
-    - システム設定のデフォルト値
-    - テストアカウント（環境変数で制御）
-    """
-    logger.info("Inserting default data...")
-    
-    try:
-        with db.get_session() as session:
-            # システム設定が既に存在するかチェック
-            existing_configs = session.query(SystemConfig).count()
-            
-            if existing_configs == 0:
-                logger.info("Inserting default system configs...")
-                
-                default_configs = [
-                    {
-                        'key': 'schedule_update_enabled',
-                        'value': True,
-                        'description': 'スケジュール自動更新の有効/無効',
-                        'is_system': True
-                    },
-                    {
-                        'key': 'wait_reception_enabled',
-                        'value': True,
-                        'description': '待機接客自動設定の有効/無効',
-                        'is_system': True
-                    },
-                    {
-                        'key': 'max_concurrent_accounts',
-                        'value': 10,
-                        'description': '最大並列処理数',
-                        'is_system': True
-                    },
-                    {
-                        'key': 'session_check_interval',
-                        'value': 5,
-                        'description': 'セッションチェック間隔（秒）',
-                        'is_system': True
-                    },
-                    {
-                        'key': 'max_retry_count',
-                        'value': 3,
-                        'description': '最大リトライ回数',
-                        'is_system': True
-                    },
-                    {
-                        'key': 'min_attendance_cast',
-                        'value': 3,
-                        'description': '最小出勤キャスト数',
-                        'is_system': True
-                    },
-                    {
-                        'key': 'clock_out_buffer_minutes',
-                        'value': 10,
-                        'description': '退勤時刻バッファ（分）',
-                        'is_system': True
-                    },
-                    {
-                        'key': 'error_notification_enabled',
-                        'value': True,
-                        'description': 'エラー通知の有効/無効',
-                        'is_system': False
-                    },
-                ]
-                
-                for config_data in default_configs:
-                    config = SystemConfig(**config_data)
-                    session.add(config)
-                
-                session.flush()
-                logger.info(f"Inserted {len(default_configs)} default system configs")
-            else:
-                logger.info(f"System configs already exist ({existing_configs} records)")
-            
-            # テストアカウント投入（オプション）
-            insert_test_account_if_needed(session)
-            
-    except Exception as e:
-        logger.error(f"Error inserting default data: {e}")
-        raise
-
-
-def insert_test_account_if_needed(session):
-    """
-    テストアカウントを投入（既に存在しない場合のみ）
-    
-    Args:
-        session: データベースセッション
-    """
-    test_username = "szo22_25794"
-    
-    # 既に存在するかチェック
-    existing_account = session.query(Account).filter_by(username=test_username).first()
-    
-    if existing_account:
-        logger.info(f"Test account already exists: {test_username}")
-        return
-    
-    logger.info(f"Inserting test account: {test_username}")
-    
-    try:
-        # テストアカウント作成
-        test_account = Account(
-            username=test_username,
-            password_encrypted=encrypt_password("s89ynkXR52"),
-            store_name="テスト店舗",
-            is_active=True,
-            status='IDLE'
-        )
-        
-        session.add(test_account)
-        session.flush()
-        
-        logger.info(f"Test account created successfully: {test_username}")
-        
-    except Exception as e:
-        logger.error(f"Error creating test account: {e}")
-        raise
+        logger.error(f"❌ Initialization failed: {e}", exc_info=True)
+        return False
 
 
 def create_sample_accounts(count: int = 10):
     """
-    サンプルアカウントを作成（開発・テスト用）
+    サンプルアカウントを作成（開発用）
     
     Args:
         count: 作成するアカウント数
     """
     logger.info(f"Creating {count} sample accounts...")
     
-    try:
-        with db.get_session() as session:
-            for i in range(count):
-                username = f"test_account_{i+1:03d}"
-                
-                # 既に存在するかチェック
-                existing = session.query(Account).filter_by(username=username).first()
-                if existing:
-                    logger.debug(f"Account already exists: {username}")
-                    continue
-                
-                account = Account(
-                    username=username,
-                    password_encrypted=encrypt_password(f"password{i+1}"),
-                    store_name=f"テスト店舗{i+1}",
-                    is_active=True,
-                    status='IDLE'
+    with db.get_session() as session:
+        account_repo = AccountRepository(session)
+        
+        created = 0
+        for i in range(1, count + 1):
+            try:
+                account = account_repo.create_account(
+                    username=f"sample_user_{i:03d}",
+                    password=f"password_{i:03d}",
+                    store_name=f"サンプル店舗 {i}",
+                    is_active=True
                 )
-                
-                session.add(account)
-            
-            session.flush()
-            logger.info(f"Sample accounts created successfully")
-            
-    except Exception as e:
-        logger.error(f"Error creating sample accounts: {e}")
-        raise
-
-
-def reset_database():
-    """
-    データベースをリセット（全データ削除＆再作成）
-    
-    警告: 全データが削除されます
-    """
-    logger.warning("Resetting database... ALL DATA WILL BE LOST!")
-    
-    try:
-        # 全テーブル削除
-        db.drop_all_tables()
-        logger.info("All tables dropped")
+                created += 1
+                logger.debug(f"Created: {account.username}")
+            except Exception as e:
+                logger.warning(f"Failed to create account {i}: {e}")
         
-        # 再初期化
-        initialize_database()
-        logger.info("Database reset completed")
-        
-    except Exception as e:
-        logger.error(f"Error resetting database: {e}")
-        raise
+        logger.info(f"✅ Created {created} sample accounts")
 
 
-if __name__ == '__main__':
-    """スクリプトとして実行した場合"""
-    import sys
+if __name__ == "__main__":
+    import argparse
     
-    if len(sys.argv) > 1:
-        command = sys.argv[1]
+    parser = argparse.ArgumentParser(description="Database initialization script")
+    parser.add_argument(
+        'action',
+        choices=['init', 'test', 'sample'],
+        help='Action to perform'
+    )
+    parser.add_argument(
+        '--count',
+        type=int,
+        default=10,
+        help='Number of sample accounts to create (for sample action)'
+    )
+    
+    args = parser.parse_args()
+    
+    if args.action == 'init':
+        success = initialize_database()
+        sys.exit(0 if success else 1)
+    
+    elif args.action == 'test':
+        # 接続テストのみ
+        logger.info("Testing database connection...")
+        health = check_database_health()
         
-        if command == 'init':
-            # 初期化
-            initialize_database()
-            print("✅ Database initialized successfully")
-            
-        elif command == 'reset':
-            # リセット
-            confirm = input("⚠️  This will DELETE ALL DATA. Continue? (yes/no): ")
-            if confirm.lower() == 'yes':
-                reset_database()
-                print("✅ Database reset successfully")
-            else:
-                print("❌ Reset cancelled")
-                
-        elif command == 'sample':
-            # サンプルアカウント作成
-            count = int(sys.argv[2]) if len(sys.argv) > 2 else 10
-            create_sample_accounts(count)
-            print(f"✅ Created {count} sample accounts")
-            
+        print("\n" + "=" * 60)
+        print("DATABASE HEALTH CHECK")
+        print("=" * 60)
+        print(f"Connected:        {health.get('connected', False)}")
+        print(f"Tables Exist:     {health.get('tables_exist', False)}")
+        if 'connection_pool' in health:
+            pool = health['connection_pool']
+            print(f"Pool Size:        {pool.get('size', 0)}")
+            print(f"Checked In:       {pool.get('checked_in', 0)}")
+            print(f"Overflow:         {pool.get('overflow', 0)}")
+        if 'error' in health:
+            print(f"Error:            {health['error']}")
+        print("=" * 60)
+        
+        sys.exit(0 if health.get('connected', False) else 1)
+    
+    elif args.action == 'sample':
+        # サンプルアカウント作成
+        if initialize_database():
+            create_sample_accounts(args.count)
         else:
-            print(f"Unknown command: {command}")
-            print("Usage: python init_db.py [init|reset|sample]")
-    else:
-        print("Usage: python init_db.py [init|reset|sample]")
+            logger.error("Initialization failed, cannot create sample accounts")
+            sys.exit(1)
 

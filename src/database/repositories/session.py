@@ -1,14 +1,12 @@
 """
-セッション履歴リポジトリ
+Session History Repository
 
-セッション競合検知履歴関連のデータベース操作を提供します。
+セッション履歴専用のリポジトリ
 """
-
-from typing import List, Optional
+from typing import Optional, List, Dict, Any
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, desc
-
 from src.database.models import SessionHistory, DetectionType
 from src.database.repositories.base import BaseRepository
 from src.core.logger import logger
@@ -17,17 +15,6 @@ from src.core.logger import logger
 class SessionHistoryRepository(BaseRepository[SessionHistory]):
     """
     セッション履歴リポジトリ
-    
-    セッション競合検知履歴に関する全てのデータベース操作を提供します。
-    
-    使用例:
-        with db.get_session() as session:
-            repo = SessionHistoryRepository(session)
-            repo.create_history(
-                account_id=account.id,
-                detection_type='TOKEN_CHANGE',
-                is_manual_operation=True
-            )
     """
     
     def __init__(self, session: Session):
@@ -37,12 +24,12 @@ class SessionHistoryRepository(BaseRepository[SessionHistory]):
     def create_history(
         self,
         account_id: str,
-        detection_type: str,
+        detection_type: DetectionType,
         is_manual_operation: bool = False,
         conflict_detected: bool = False,
-        action_taken: str = None,
-        session_token: str = None,
-        detection_data: dict = None
+        action_taken: Optional[str] = None,
+        session_token: Optional[str] = None,
+        detection_data: Optional[Dict[str, Any]] = None
     ) -> SessionHistory:
         """
         セッション履歴を作成
@@ -52,33 +39,27 @@ class SessionHistoryRepository(BaseRepository[SessionHistory]):
             detection_type: 検知タイプ
             is_manual_operation: 手動操作フラグ
             conflict_detected: 競合検知フラグ
-            action_taken: 実行したアクション
+            action_taken: 実行アクション
             session_token: セッショントークン
             detection_data: 検知データ
         
         Returns:
             SessionHistory: 作成された履歴
         """
-        try:
-            history = self.create(
-                account_id=account_id,
-                detection_type=detection_type,
-                is_manual_operation=is_manual_operation,
-                conflict_detected=conflict_detected,
-                action_taken=action_taken,
-                session_token=session_token,
-                detection_data=detection_data
-            )
-            logger.debug(f"Created session history: {detection_type} for account {account_id}")
-            return history
-        except Exception as e:
-            logger.error(f"Error creating session history: {e}")
-            raise
+        return self.create(
+            account_id=account_id,
+            detection_type=detection_type.value,
+            is_manual_operation=is_manual_operation,
+            conflict_detected=conflict_detected,
+            action_taken=action_taken,
+            session_token=session_token,
+            detection_data=detection_data
+        )
     
-    def get_by_account(
+    def get_account_histories(
         self,
         account_id: str,
-        limit: int = 100,
+        limit: Optional[int] = None,
         offset: int = 0
     ) -> List[SessionHistory]:
         """
@@ -86,246 +67,150 @@ class SessionHistoryRepository(BaseRepository[SessionHistory]):
         
         Args:
             account_id: アカウントID
-            limit: 取得件数
+            limit: 取得件数制限
             offset: オフセット
         
         Returns:
-            List[SessionHistory]: セッション履歴リスト
+            List[SessionHistory]: 履歴リスト
         """
-        try:
-            histories = self.session.query(SessionHistory).filter_by(
-                account_id=account_id
-            ).order_by(
-                desc(SessionHistory.created_at)
-            ).limit(limit).offset(offset).all()
-            
-            logger.debug(f"Retrieved {len(histories)} session histories for account {account_id}")
-            return histories
-        except Exception as e:
-            logger.error(f"Error getting session histories by account: {e}")
-            raise
+        query = self.session.query(SessionHistory).filter_by(
+            account_id=account_id
+        ).order_by(desc(SessionHistory.created_at))
+        
+        if limit:
+            query = query.limit(limit).offset(offset)
+        
+        return query.all()
     
-    def get_recent_conflicts(
+    def get_conflict_histories(
         self,
-        account_id: str = None,
-        hours: int = 24,
-        limit: int = 50
+        account_id: Optional[str] = None,
+        limit: Optional[int] = None
     ) -> List[SessionHistory]:
         """
-        最近の競合を取得
+        競合検知履歴を取得
         
         Args:
-            account_id: アカウントID（Noneの場合は全アカウント）
-            hours: 過去何時間分を取得
-            limit: 取得件数
+            account_id: アカウントID（指定時はそのアカウントのみ）
+            limit: 取得件数制限
         
         Returns:
             List[SessionHistory]: 競合履歴リスト
         """
-        try:
-            cutoff_time = datetime.utcnow() - timedelta(hours=hours)
-            
-            query = self.session.query(SessionHistory).filter(
-                and_(
-                    SessionHistory.conflict_detected == True,
-                    SessionHistory.created_at >= cutoff_time
-                )
-            )
-            
-            if account_id:
-                query = query.filter_by(account_id=account_id)
-            
-            histories = query.order_by(
-                desc(SessionHistory.created_at)
-            ).limit(limit).all()
-            
-            logger.debug(f"Retrieved {len(histories)} recent conflicts")
-            return histories
-        except Exception as e:
-            logger.error(f"Error getting recent conflicts: {e}")
-            raise
+        query = self.session.query(SessionHistory).filter_by(
+            conflict_detected=True
+        )
+        
+        if account_id:
+            query = query.filter_by(account_id=account_id)
+        
+        query = query.order_by(desc(SessionHistory.created_at))
+        
+        if limit:
+            query = query.limit(limit)
+        
+        return query.all()
     
-    def get_manual_operations(
+    def get_manual_operation_histories(
         self,
-        account_id: str = None,
-        hours: int = 24,
-        limit: int = 50
+        account_id: Optional[str] = None,
+        limit: Optional[int] = None
     ) -> List[SessionHistory]:
         """
         手動操作履歴を取得
         
         Args:
-            account_id: アカウントID（Noneの場合は全アカウント）
-            hours: 過去何時間分を取得
-            limit: 取得件数
+            account_id: アカウントID（指定時はそのアカウントのみ）
+            limit: 取得件数制限
         
         Returns:
             List[SessionHistory]: 手動操作履歴リスト
         """
-        try:
-            cutoff_time = datetime.utcnow() - timedelta(hours=hours)
-            
-            query = self.session.query(SessionHistory).filter(
-                and_(
-                    SessionHistory.is_manual_operation == True,
-                    SessionHistory.created_at >= cutoff_time
-                )
-            )
-            
-            if account_id:
-                query = query.filter_by(account_id=account_id)
-            
-            histories = query.order_by(
-                desc(SessionHistory.created_at)
-            ).limit(limit).all()
-            
-            logger.debug(f"Retrieved {len(histories)} manual operations")
-            return histories
-        except Exception as e:
-            logger.error(f"Error getting manual operations: {e}")
-            raise
+        query = self.session.query(SessionHistory).filter_by(
+            is_manual_operation=True
+        )
+        
+        if account_id:
+            query = query.filter_by(account_id=account_id)
+        
+        query = query.order_by(desc(SessionHistory.created_at))
+        
+        if limit:
+            query = query.limit(limit)
+        
+        return query.all()
     
-    def get_by_detection_type(
+    def get_recent_conflicts(
         self,
-        detection_type: str,
-        account_id: str = None,
-        limit: int = 100
+        hours: int = 24,
+        account_id: Optional[str] = None
     ) -> List[SessionHistory]:
         """
-        検知タイプで履歴を取得
+        最近の競合を取得
         
         Args:
-            detection_type: 検知タイプ
-            account_id: アカウントID（Noneの場合は全アカウント）
-            limit: 取得件数
+            hours: 時間範囲
+            account_id: アカウントID（指定時はそのアカウントのみ）
         
         Returns:
-            List[SessionHistory]: セッション履歴リスト
+            List[SessionHistory]: 競合履歴リスト
         """
-        try:
-            query = self.session.query(SessionHistory).filter_by(
-                detection_type=detection_type
+        start_date = datetime.utcnow() - timedelta(hours=hours)
+        
+        query = self.session.query(SessionHistory).filter(
+            and_(
+                SessionHistory.conflict_detected == True,
+                SessionHistory.created_at >= start_date
             )
-            
-            if account_id:
-                query = query.filter_by(account_id=account_id)
-            
-            histories = query.order_by(
-                desc(SessionHistory.created_at)
-            ).limit(limit).all()
-            
-            logger.debug(f"Retrieved {len(histories)} histories for detection type {detection_type}")
-            return histories
-        except Exception as e:
-            logger.error(f"Error getting histories by detection type: {e}")
-            raise
+        )
+        
+        if account_id:
+            query = query.filter_by(account_id=account_id)
+        
+        return query.order_by(desc(SessionHistory.created_at)).all()
     
     def get_statistics(
         self,
-        account_id: str = None,
-        start_date: datetime = None,
-        end_date: datetime = None
-    ) -> dict:
+        account_id: Optional[str] = None,
+        days: int = 7
+    ) -> Dict[str, Any]:
         """
         セッション履歴統計を取得
         
         Args:
-            account_id: アカウントID（Noneの場合は全アカウント）
-            start_date: 開始日時
-            end_date: 終了日時
+            account_id: アカウントID（指定時はそのアカウントのみ）
+            days: 統計期間（日数）
         
         Returns:
-            dict: 統計情報
+            Dict[str, Any]: 統計情報
         """
-        try:
-            query = self.session.query(SessionHistory)
-            
-            if account_id:
-                query = query.filter_by(account_id=account_id)
-            
-            if start_date:
-                query = query.filter(SessionHistory.created_at >= start_date)
-            
-            if end_date:
-                query = query.filter(SessionHistory.created_at <= end_date)
-            
-            all_histories = query.all()
-            
-            stats = {
-                'total': len(all_histories),
-                'manual_operations': sum(1 for h in all_histories if h.is_manual_operation),
-                'conflicts': sum(1 for h in all_histories if h.conflict_detected),
-                'by_detection_type': {},
-                'by_action_taken': {}
-            }
-            
-            # 検知タイプ別集計
-            for detection_type in [DetectionType.TOKEN_CHANGE, DetectionType.DOM_MUTATION, DetectionType.NETWORK_ACTIVITY]:
-                stats['by_detection_type'][detection_type] = sum(
-                    1 for h in all_histories if h.detection_type == detection_type
-                )
-            
-            # アクション別集計
-            action_counts = {}
-            for history in all_histories:
-                if history.action_taken:
-                    action_counts[history.action_taken] = action_counts.get(history.action_taken, 0) + 1
-            stats['by_action_taken'] = action_counts
-            
-            logger.debug(f"Generated session statistics: {stats['total']} total histories")
-            return stats
-        except Exception as e:
-            logger.error(f"Error getting session statistics: {e}")
-            raise
-    
-    def delete_old_histories(self, days: int = 90) -> int:
-        """
-        古い履歴を削除
+        start_date = datetime.utcnow() - timedelta(days=days)
         
-        Args:
-            days: 何日前より古い履歴を削除
+        query = self.session.query(SessionHistory).filter(
+            SessionHistory.created_at >= start_date
+        )
         
-        Returns:
-            int: 削除件数
-        """
-        try:
-            cutoff_date = datetime.utcnow() - timedelta(days=days)
-            
-            count = self.session.query(SessionHistory).filter(
-                SessionHistory.created_at < cutoff_date
-            ).delete()
-            
-            self.session.flush()
-            logger.info(f"Deleted {count} session histories older than {days} days")
-            return count
-        except Exception as e:
-            logger.error(f"Error deleting old session histories: {e}")
-            raise
-    
-    def has_recent_conflict(self, account_id: str, minutes: int = 5) -> bool:
-        """
-        最近競合があったかチェック
+        if account_id:
+            query = query.filter_by(account_id=account_id)
         
-        Args:
-            account_id: アカウントID
-            minutes: 過去何分以内をチェック
+        histories = query.all()
         
-        Returns:
-            bool: 競合があった場合True
-        """
-        try:
-            cutoff_time = datetime.utcnow() - timedelta(minutes=minutes)
-            
-            conflict = self.session.query(SessionHistory).filter(
-                and_(
-                    SessionHistory.account_id == account_id,
-                    SessionHistory.conflict_detected == True,
-                    SessionHistory.created_at >= cutoff_time
-                )
-            ).first()
-            
-            return conflict is not None
-        except Exception as e:
-            logger.error(f"Error checking recent conflict: {e}")
-            raise
+        total = len(histories)
+        conflicts = sum(1 for h in histories if h.conflict_detected)
+        manual_ops = sum(1 for h in histories if h.is_manual_operation)
+        
+        # 検知タイプ別カウント
+        detection_counts = {}
+        for history in histories:
+            det_type = history.detection_type
+            detection_counts[det_type] = detection_counts.get(det_type, 0) + 1
+        
+        return {
+            'total': total,
+            'conflicts': conflicts,
+            'manual_operations': manual_ops,
+            'conflict_rate': (conflicts / total * 100) if total > 0 else 0,
+            'detection_types': detection_counts,
+            'period_days': days
+        }
 
